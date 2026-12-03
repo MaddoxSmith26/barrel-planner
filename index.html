@@ -1,0 +1,577 @@
+<title>Barrel Pull Planner</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: warehouse planning console. A request form on the left, the pull sheet on the right, tabs for inventory, decisions and evaluation. */
+:root {
+  --bg: #F2F4F5; --panel: #FFFFFF; --ink: #1B2228; --muted: #5B6670; --line: #D7DDE2; --soft: #E9EDF0;
+  --accent: #9C4F1B; --accent-ink: #FFFFFF; --accent-soft: #F4E7DC;
+  --ok: #2D7656; --ok-soft: #E2F1E9; --warn: #9A6412; --warn-soft: #FBEFD9; --bad: #A93535; --bad-soft: #F8E3E3;
+  --display: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --body: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #13171B; --panel: #1B2127; --ink: #E5E9ED; --muted: #9AA5AF; --line: #2D363F; --soft: #222A31;
+  --accent: #D98A52; --accent-ink: #1B1209; --accent-soft: #3A2A1E;
+  --ok: #6CC79B; --ok-soft: #1E3329; --warn: #E2B060; --warn-soft: #3A2F1C; --bad: #EE8A8A; --bad-soft: #3D2224; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #13171B; --panel: #1B2127; --ink: #E5E9ED; --muted: #9AA5AF; --line: #2D363F; --soft: #222A31;
+  --accent: #D98A52; --accent-ink: #1B1209; --accent-soft: #3A2A1E;
+  --ok: #6CC79B; --ok-soft: #1E3329; --warn: #E2B060; --warn-soft: #3A2F1C; --bad: #EE8A8A; --bad-soft: #3D2224; color-scheme: dark; }
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14.5px; line-height: 1.5; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+header.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; padding-bottom: 14px; border-bottom: 2px solid var(--ink); }
+h1 { font-family: var(--display); font-weight: 800; font-size: clamp(1.6rem, 3.4vw, 2.2rem); letter-spacing: -0.01em; margin: 0; line-height: 1.05; text-wrap: balance; }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 62ch; }
+.sample { font-family: var(--mono); font-size: 12px; background: var(--warn-soft); color: var(--warn); border: 1px solid currentColor; border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
+nav.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 16px 0 18px; }
+nav.tabs button { font: 600 13px var(--body); letter-spacing: 0.02em; border: 1px solid var(--line); background: var(--panel); color: var(--muted); padding: 8px 14px; border-radius: 3px; cursor: pointer; }
+nav.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+nav.tabs button:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 16px; min-width: 0; }
+.card h2 { font-family: var(--display); font-weight: 700; font-size: 1.05rem; margin: 0 0 10px; }
+.card h3 { font-family: var(--display); font-weight: 700; font-size: 0.95rem; margin: 0 0 8px; }
+.eyebrow { font: 600 11px var(--body); text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
+form.req { display: grid; gap: 12px; }
+label { display: grid; gap: 4px; font-weight: 500; font-size: 13px; }
+label small { color: var(--muted); font-weight: 400; }
+input[type=number], select, input[type=text] { font: 500 14px var(--body); padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--ink); width: 100%; }
+input[type=number] { font-family: var(--mono); }
+.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+.check input { margin-top: 3px; }
+.btn { font: 600 14px var(--body); border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); padding: 9px 14px; border-radius: 3px; cursor: pointer; }
+.btn.ghost { background: transparent; color: var(--accent); }
+.btn.small { font-size: 12.5px; padding: 5px 10px; }
+.btn.okb { background: var(--ok); border-color: var(--ok); color: var(--panel); }
+.btn.badb { background: transparent; border-color: var(--bad); color: var(--bad); }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); overflow: hidden; }
+.stat { padding: 12px 14px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; }
+.stat .v { font-family: var(--mono); font-size: 1.35rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.stat .k { font-size: 12px; color: var(--muted); }
+.stack { display: grid; gap: 14px; min-width: 0; }
+.note { border-left: 3px solid var(--warn); background: var(--warn-soft); padding: 10px 12px; border-radius: 0 3px 3px 0; font-size: 13.5px; }
+.note.ok { border-color: var(--ok); background: var(--ok-soft); }
+.note.bad { border-color: var(--bad); background: var(--bad-soft); }
+.note b { font-weight: 600; }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 4px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--panel); }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font: 600 11px var(--body); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); background: var(--soft); position: sticky; top: 0; }
+td.n, th.n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+td.code { font-family: var(--mono); font-weight: 500; }
+tr:last-child td { border-bottom: 0; }
+tfoot td { font-weight: 600; background: var(--soft); }
+.chip { display: inline-block; font: 500 11px var(--body); padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
+.chip.hold { color: var(--bad); border-color: currentColor; background: var(--bad-soft); }
+.chip.part { color: var(--accent); border-color: currentColor; background: var(--accent-soft); }
+.chip.stale { color: var(--warn); border-color: currentColor; background: var(--warn-soft); }
+.chip.meas { color: var(--ok); border-color: currentColor; background: var(--ok-soft); }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.muted { color: var(--muted); }
+details summary { cursor: pointer; font-weight: 600; }
+.cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.cmp > div { border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; }
+.cmp .v { font-family: var(--mono); font-size: 1.1rem; }
+.bar { height: 10px; background: var(--soft); border-radius: 2px; position: relative; overflow: hidden; }
+.bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+.flex2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.reason { display: grid; gap: 8px; margin-top: 10px; }
+.toast { font-size: 13px; color: var(--ok); }
+footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 80ch; }
+@media (prefers-reduced-motion: no-preference) { .bar i { transition: width .3s ease; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Blend planning prototype</div>
+      <h1>Barrel Pull Planner</h1>
+      <p class="sub">Recommends which barrels to pull for a core-product blend so the first tank lands on target volume and proof. The master blender approves every plan and still tastes every batch.</p>
+    </div>
+    <span class="sample" title="All barrels, suppliers and logs are sample data">SAMPLE DATA &middot; inventory as of 2026-12-01</span>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" id="t-plan" aria-selected="true" data-tab="plan">Plan a blend</button>
+    <button role="tab" id="t-inv" aria-selected="false" data-tab="inv">Inventory &amp; holds</button>
+    <button role="tab" id="t-log" aria-selected="false" data-tab="log">Decisions &amp; blend log</button>
+    <button role="tab" id="t-eval" aria-selected="false" data-tab="eval">Evaluation</button>
+  </nav>
+
+  <!-- PLAN -->
+  <section id="p-plan">
+    <div class="grid">
+      <div class="card">
+        <h2>Blend request</h2>
+        <form class="req" id="reqForm">
+          <label>Core product
+            <select id="fProduct"></select>
+          </label>
+          <label>Target volume at bottling proof <small>gallons</small>
+            <input type="number" id="fGal" min="100" max="4000" step="25" value="1650">
+          </label>
+          <label>Target proof
+            <input type="number" id="fProof" min="80" max="125" step="0.5" value="100">
+          </label>
+          <label>Dump and soakage loss <small>rule of thumb, % of proof gallons</small>
+            <input type="number" id="fLoss" min="0" max="10" step="0.1" value="2">
+          </label>
+          <label>Mash bill source
+            <select id="fSource"></select>
+          </label>
+          <label class="check"><input type="checkbox" id="fStale"> <span>Allow barrels whose proof value is over 12 months old <small>(they are flagged on the pull sheet)</small></span></label>
+          <button class="btn" type="submit" id="planBtn">Plan blend</button>
+          <p class="muted" style="margin:0;font-size:12.5px">Specialty releases are not offered. Each one is deliberately different, so this tool does not plan them.</p>
+        </form>
+      </div>
+
+      <div class="stack" id="result"></div>
+    </div>
+  </section>
+
+  <!-- INVENTORY -->
+  <section id="p-inv" hidden>
+    <div class="stack">
+      <div class="note">Holds for single-barrel picks and other projects are recorded here so the planner can never recommend a held barrel. Recording every hold when it is made is the habit this prototype depends on.</div>
+      <div class="row">
+        <label style="display:flex;gap:8px;align-items:center">Product <select id="iProduct" style="width:auto"></select></label>
+        <label style="display:flex;gap:8px;align-items:center">Show <select id="iFilter" style="width:auto"><option value="all">All barrels</option><option value="hold">On hold</option><option value="part">Partial barrels</option><option value="stale">Proof value over 12 months old</option></select></label>
+        <span class="muted" id="iCount"></span>
+      </div>
+      <div class="tablewrap" style="max-height:560px"><table id="iTable"></table></div>
+    </div>
+  </section>
+
+  <!-- LOG -->
+  <section id="p-log" hidden>
+    <div class="stack">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2 style="margin:0">Blender decisions</h2>
+          <button class="btn ghost small" id="copyLog" type="button">Copy as CSV</button>
+        </div>
+        <p class="muted" style="margin:6px 0 10px">Every accepted or rejected plan is recorded with its reason. Rejection reasons are the only record of flavor judgment this system will ever hold.</p>
+        <div class="tablewrap"><table id="dTable"></table></div>
+        <div id="dEmpty" class="muted" style="padding:10px 0">No decisions yet. Plan a blend and accept or reject it.</div>
+      </div>
+      <div class="card">
+        <h2>Blend log under the new standard</h2>
+        <p class="muted" style="margin:0 0 10px">Twelve blends logged since summer 2026 (sample values). These set the loss range shown on each plan. There are too few to train a yield model, so yield prediction is deferred.</p>
+        <div class="flex2" id="lossCards"></div>
+        <div class="tablewrap" style="margin-top:12px"><table id="bTable"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- EVAL -->
+  <section id="p-eval" hidden>
+    <div class="stack">
+      <div class="card">
+        <h2>Twenty sample requests, two ways</h2>
+        <p class="muted" style="margin:0 0 10px">The planner is compared with a simple stand-in for picking by hand: pulling eligible barrels in row order until there is enough. Both see the same holds and data rules. The last column replays row order as if holds were never recorded.</p>
+        <div class="stats" id="eStats"></div>
+      </div>
+      <div class="tablewrap"><table id="eTable"></table></div>
+      <div class="note">This tests the arithmetic and the rules, not real-world gains. The row-order baseline is simpler than what an experienced blender does, so the true comparison is a side-by-side pilot against his own picks.</div>
+    </div>
+  </section>
+
+  <footer>Prototype for the DATA 6000 final project by Maddox Smith. Barrel codes follow the type, fill date and sequence pattern (for example DO140922-3); all barrels, suppliers, holds and logs are sample data, not Shortbarrel records. Proof gallons = gallons &times; proof &divide; 100. The planner never writes to tax or TTB records, and label proof always comes from a measured sample after RO water.</footer>
+</div>
+
+<script>
+// Barrel selection core logic. Shared by the prototype page and the Node evaluation.
+// All inventory below is SAMPLE DATA modeled on how Shortbarrel works; it is not real inventory.
+
+var BS = (function () {
+  var AS_OF = new Date('2026-12-01T00:00:00');
+  var TOTE_GAL = 275;
+  var STALE_MONTHS = 12;
+
+  // Seeded random so the sample inventory is identical every time.
+  function rng(seed) {
+    var s = seed >>> 0;
+    return function () {
+      s = (s + 0x6D2B79F5) >>> 0;
+      var t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  var PRODUCTS = {
+    FG: { name: 'Four Grain', bottleProof: 100, lossPct: 2.0, sources: ['Supplier A (KY)', 'Supplier B (IN)'], row: 3, count: 92 },
+    R:  { name: 'Rye', bottleProof: 98, lossPct: 2.0, sources: ['Supplier B (IN)', 'Supplier C (TN)'], row: 5, count: 84 },
+    TB: { name: 'Toasted', bottleProof: 102, lossPct: 4.5, sources: ['Supplier A (KY)'], row: 7, count: 70, note: 'Finished in toasted new oak, so soakage is higher' },
+    DO: { name: 'Double Oak', bottleProof: 104, lossPct: 4.0, sources: ['Supplier A (KY)'], row: 9, count: 44 },
+    W:  { name: 'Wheated', bottleProof: 95, lossPct: 2.0, sources: ['Supplier C (TN)'], row: 11, count: 40 }
+  };
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtDate(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+
+  function buildInventory() {
+    var r = rng(20261201);
+    var inv = [];
+    Object.keys(PRODUCTS).forEach(function (code) {
+      var p = PRODUCTS[code];
+      for (var i = 0; i < p.count; i++) {
+        var ageYears = 2.6 + r() * 5.2;
+        var fill = new Date(AS_OF.getTime() - ageYears * 365.25 * 864e5);
+        var seq = 1 + Math.floor(r() * 9);
+        var id = code + pad(fill.getDate()) + pad(fill.getMonth() + 1) + String(fill.getFullYear()).slice(2) + '-' + seq;
+        var monthsAgo = Math.floor(r() * 16);
+        var measured = new Date(AS_OF.getTime() - monthsAgo * 30.44 * 864e5);
+        var b = {
+          id: id, product: code, row: 'Row ' + p.row, position: i + 1,
+          source: p.sources[Math.floor(r() * p.sources.length)],
+          fillDate: fmtDate(fill),
+          gallons: Math.round((40 + r() * 10) * 10) / 10,
+          proof: Math.round((108 + r() * 26) * 10) / 10,
+          measuredOn: fmtDate(measured),
+          proofSource: monthsAgo <= 3 ? 'Measured in house' : 'Purchase paperwork',
+          hold: null, partial: false
+        };
+        inv.push(b);
+      }
+    });
+    // Holds that are currently tracked informally (a whiteboard or memory, not the inventory system).
+    var holdNotes = ['Single-barrel pick: retail store order', 'Single-barrel pick: private group', 'Reserved for Cigar Batch', 'Single-barrel pick: retail store order', 'Reserved for honey blend', 'Single-barrel pick: private group', 'Reserved for Dragon Con blend', 'Single-barrel pick: retail store order', 'Reserved for Afterswarm', 'Single-barrel pick: private group'];
+    var r2 = rng(4417), used = {};
+    function pickIx() { var ix; do { ix = Math.floor(r2() * inv.length); } while (used[ix] || inv[ix].product === 'W' && r2() < 0.5); used[ix] = 1; return ix; }
+    for (var h = 0; h < 14; h++) inv[pickIx()].hold = holdNotes[h % holdNotes.length];
+    for (var q = 0; q < 9; q++) {
+      var b2 = inv[pickIx()];
+      b2.partial = true; b2.gallons = Math.round(b2.gallons * 0.48 * 10) / 10; b2.proofSource = 'Measured in house';
+      b2.measuredOn = fmtDate(new Date(AS_OF.getTime() - 40 * 864e5));
+    }
+    inv.forEach(function (b) { b.pg = Math.round(b.gallons * b.proof) / 100; });
+    return inv;
+  }
+
+  // Twelve logged blends under the new standard (summer to fall 2026), SAMPLE values.
+  var BLEND_LOG = [
+    { date: '2026-06-18', product: 'FG', barrels: 24, plannedGal: 1650, actualGal: 1612, lossPct: 2.3, addedAfterTasting: 1 },
+    { date: '2026-07-02', product: 'R', barrels: 18, plannedGal: 1240, actualGal: 1219, lossPct: 1.7, addedAfterTasting: 0 },
+    { date: '2026-07-21', product: 'TB', barrels: 15, plannedGal: 1000, actualGal: 948, lossPct: 5.2, addedAfterTasting: 2 },
+    { date: '2026-08-05', product: 'FG', barrels: 22, plannedGal: 1500, actualGal: 1481, lossPct: 1.3, addedAfterTasting: 0 },
+    { date: '2026-08-19', product: 'DO', barrels: 9, plannedGal: 600, actualGal: 571, lossPct: 4.8, addedAfterTasting: 1 },
+    { date: '2026-09-03', product: 'R', barrels: 20, plannedGal: 1375, actualGal: 1338, lossPct: 2.7, addedAfterTasting: 1 },
+    { date: '2026-09-16', product: 'W', barrels: 8, plannedGal: 550, actualGal: 541, lossPct: 1.6, addedAfterTasting: 0 },
+    { date: '2026-09-30', product: 'FG', barrels: 25, plannedGal: 1650, actualGal: 1630, lossPct: 1.2, addedAfterTasting: 0 },
+    { date: '2026-10-14', product: 'TB', barrels: 14, plannedGal: 950, actualGal: 914, lossPct: 3.8, addedAfterTasting: 1 },
+    { date: '2026-10-27', product: 'R', barrels: 19, plannedGal: 1300, actualGal: 1281, lossPct: 1.5, addedAfterTasting: 0 },
+    { date: '2026-11-10', product: 'FG', barrels: 23, plannedGal: 1550, actualGal: 1518, lossPct: 2.1, addedAfterTasting: 1 },
+    { date: '2026-11-24', product: 'DO', barrels: 10, plannedGal: 650, actualGal: 624, lossPct: 4.0, addedAfterTasting: 1 }
+  ];
+
+  function monthsBetween(a, b) { return (b - a) / (30.44 * 864e5); }
+  function ageOf(b) { return (AS_OF - new Date(b.fillDate + 'T00:00:00')) / (365.25 * 864e5); }
+  function isStale(b) { return monthsBetween(new Date(b.measuredOn + 'T00:00:00'), AS_OF) > STALE_MONTHS; }
+
+  function lossHistory(product) {
+    var rows = BLEND_LOG.filter(function (x) { return x.product === product; });
+    if (!rows.length) return { n: 0 };
+    var l = rows.map(function (x) { return x.lossPct; });
+    var mean = l.reduce(function (a, c) { return a + c; }, 0) / l.length;
+    return { n: rows.length, mean: mean, min: Math.min.apply(null, l), max: Math.max.apply(null, l) };
+  }
+
+  // Split inventory into eligible and excluded, with a reason for every exclusion.
+  function screen(inv, req) {
+    var eligible = [], excluded = [];
+    inv.forEach(function (b) {
+      if (b.product !== req.product) return;
+      if (b.hold) { excluded.push({ b: b, why: 'On hold: ' + b.hold }); return; }
+      if (req.source && req.source !== 'any' && b.source !== req.source) { excluded.push({ b: b, why: 'Different mash bill source (' + b.source + ')' }); return; }
+      if (isStale(b) && !req.includeStale) { excluded.push({ b: b, why: 'Proof value is ' + Math.round(monthsBetween(new Date(b.measuredOn + 'T00:00:00'), AS_OF)) + ' months old; re-proof before use' }); return; }
+      eligible.push(b);
+    });
+    return { eligible: eligible, excluded: excluded };
+  }
+
+  // Exact subset search: hit the proof gallons needed with the least overshoot,
+  // then the fewest barrels, preferring partial barrels so remainders get used up.
+  function optimize(eligible, needPG) {
+    var U = 10; // tenths of a proof gallon
+    var w = eligible.map(function (b) { return Math.floor(b.pg * U); });
+    var need = Math.ceil(needPG * U);
+    var total = w.reduce(function (a, c) { return a + c; }, 0);
+    if (total < need) return null;
+    var maxW = Math.max.apply(null, w);
+    var W = Math.min(total, need + maxW);
+    var n = eligible.length;
+    var INF = 1e9;
+    var cost = new Int32Array(W + 1).fill(INF);
+    cost[0] = 0;
+    var take = new Uint8Array(n * (W + 1));
+    for (var i = 0; i < n; i++) {
+      var wi = w[i], ci = eligible[i].partial ? 4 : 10;
+      for (var s = W; s >= wi; s--) {
+        var c = cost[s - wi];
+        if (c !== INF && c + ci < cost[s]) { cost[s] = c + ci; take[i * (W + 1) + s] = 1; }
+      }
+    }
+    var best = -1;
+    for (var t = need; t <= W; t++) { if (cost[t] !== INF) { best = t; break; } }
+    if (best < 0) return null;
+    // Reconstruct by walking items backwards.
+    var chosen = [], s2 = best;
+    for (var j = n - 1; j >= 0 && s2 > 0; j--) {
+      if (take[j * (W + 1) + s2]) { chosen.push(eligible[j]); s2 -= w[j]; }
+    }
+    return chosen.reverse();
+  }
+
+  // Baseline: what a planner does by hand, pulling in row order until there is enough.
+  function rowOrder(eligible, needPG) {
+    var sorted = eligible.slice().sort(function (a, b) { return a.position - b.position; });
+    var out = [], pg = 0;
+    for (var i = 0; i < sorted.length && pg < needPG; i++) { out.push(sorted[i]); pg += sorted[i].pg; }
+    return pg >= needPG ? out : null;
+  }
+
+  function summarize(chosen, req) {
+    var p = PRODUCTS[req.product];
+    var loss = req.lossPct / 100;
+    var pg = chosen.reduce(function (a, b) { return a + b.pg; }, 0);
+    var gal = chosen.reduce(function (a, b) { return a + b.gallons; }, 0);
+    var pgAfter = pg * (1 - loss);
+    var finalGal = pgAfter * 100 / req.targetProof;
+    var galAfter = gal * (1 - loss);
+    var youngest = chosen.slice().sort(function (a, b) { return ageOf(a) - ageOf(b); })[0];
+    var hist = lossHistory(req.product);
+    var range = null;
+    if (hist.n) {
+      range = { low: pg * (1 - hist.max / 100) * 100 / req.targetProof, high: pg * (1 - hist.min / 100) * 100 / req.targetProof, n: hist.n };
+    }
+    return {
+      barrels: chosen.length, partials: chosen.filter(function (b) { return b.partial; }).length,
+      pg: pg, needPG: req.targetGal * req.targetProof / 100 / (1 - loss),
+      barrelGal: gal, avgProof: pg * 100 / gal,
+      finalGal: finalGal, roGal: finalGal - galAfter,
+      overshootGal: finalGal - req.targetGal, overshootPct: (finalGal - req.targetGal) / req.targetGal * 100,
+      totes: finalGal / TOTE_GAL,
+      youngest: youngest, youngestAge: youngest ? ageOf(youngest) : null,
+      staleUsed: chosen.filter(isStale).length,
+      range: range, product: p
+    };
+  }
+
+  function plan(inv, req) {
+    var sc = screen(inv, req);
+    var needPG = req.targetGal * req.targetProof / 100 / (1 - req.lossPct / 100);
+    var t0 = Date.now();
+    var chosen = optimize(sc.eligible, needPG);
+    var ms = Date.now() - t0;
+    var base = rowOrder(sc.eligible, needPG);
+    return {
+      req: req, needPG: needPG, eligible: sc.eligible, excluded: sc.excluded, ms: ms,
+      chosen: chosen, summary: chosen ? summarize(chosen, req) : null,
+      baseline: base ? summarize(base, req) : null, baselineChosen: base
+    };
+  }
+
+  // Evaluation scenarios: twenty requests across the five core products.
+  var SCENARIOS = (function () {
+    var spec = { FG: [1275, 1400, 1550, 1650, 1750, 1850], R: [1075, 1200, 1375, 1500, 1600], TB: [800, 900, 950, 1050], DO: [450, 525, 600], W: [475, 550] };
+    var list = [];
+    Object.keys(spec).forEach(function (k) {
+      spec[k].forEach(function (tg) { list.push({ product: k, targetGal: tg, targetProof: PRODUCTS[k].bottleProof, lossPct: PRODUCTS[k].lossPct, source: 'any', includeStale: false }); });
+    });
+    return list;
+  })();
+
+  function ageLabel(y) {
+    var yrs = Math.floor(y), mo = Math.floor((y - yrs) * 12);
+    return yrs + ' yr ' + mo + ' mo';
+  }
+
+  return { PRODUCTS: PRODUCTS, AS_OF: AS_OF, TOTE_GAL: TOTE_GAL, STALE_MONTHS: STALE_MONTHS, BLEND_LOG: BLEND_LOG, SCENARIOS: SCENARIOS,
+    buildInventory: buildInventory, screen: screen, optimize: optimize, rowOrder: rowOrder, summarize: summarize, plan: plan,
+    isStale: isStale, ageOf: ageOf, ageLabel: ageLabel, lossHistory: lossHistory };
+})();
+
+
+</script>
+<script>
+(function () {
+  var P = BS.PRODUCTS, inv = BS.buildInventory(), decisions = [], current = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function f1(x) { return (Math.round(x * 10) / 10).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+  function f0(x) { return Math.round(x).toLocaleString(); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  // Tabs
+  var tabs = document.querySelectorAll('nav.tabs button');
+  function show(name) {
+    tabs.forEach(function (t) { t.setAttribute('aria-selected', t.dataset.tab === name ? 'true' : 'false'); });
+    ['plan', 'inv', 'log', 'eval'].forEach(function (k) { $('p-' + k).hidden = k !== name; });
+    if (name === 'inv') renderInv(); if (name === 'log') renderLog(); if (name === 'eval') renderEval();
+  }
+  tabs.forEach(function (t) { t.addEventListener('click', function () { show(t.dataset.tab); }); });
+
+  // Form setup
+  Object.keys(P).forEach(function (k) { $('fProduct').add(new Option(P[k].name + ' (' + k + ' barrels)', k)); $('iProduct').add(new Option(P[k].name, k)); });
+  function syncSource() {
+    var k = $('fProduct').value, s = $('fSource'); s.innerHTML = '';
+    s.add(new Option('Any eligible source', 'any'));
+    P[k].sources.forEach(function (x) { s.add(new Option(x + ' only', x)); });
+  }
+  $('fProduct').addEventListener('change', function () { var k = this.value; $('fProof').value = P[k].bottleProof; $('fLoss').value = P[k].lossPct; syncSource(); });
+  syncSource();
+
+  function chips(b) {
+    var h = '';
+    if (b.hold) h += '<span class="chip hold">On hold</span>';
+    if (b.partial) h += '<span class="chip part">Partial</span>';
+    if (BS.isStale(b)) h += '<span class="chip stale">Proof over 12 mo old</span>';
+    else if (b.proofSource === 'Measured in house') h += '<span class="chip meas">Measured in house</span>';
+    return h;
+  }
+
+  function planNow() {
+    var req = { product: $('fProduct').value, targetGal: +$('fGal').value, targetProof: +$('fProof').value, lossPct: +$('fLoss').value, source: $('fSource').value, includeStale: $('fStale').checked };
+    current = BS.plan(inv, req);
+    renderPlan();
+  }
+  $('reqForm').addEventListener('submit', function (e) { e.preventDefault(); planNow(); });
+
+  function renderPlan() {
+    var r = current, el = $('result'), s = r.summary, req = r.req, p = P[req.product];
+    if (!r.chosen) {
+      var have = r.eligible.reduce(function (a, b) { return a + b.pg; }, 0);
+      el.innerHTML = '<div class="note bad"><b>Not enough eligible barrels.</b> This request needs ' + f1(r.needPG) + ' proof gallons, but eligible ' + esc(p.name) + ' barrels hold ' + f1(have) + '. Lower the target volume, allow older proof values, or release a hold if it is no longer needed.</div>' + excludedHtml(r);
+      return;
+    }
+    var yAge = s.youngestAge, under4 = yAge < 4;
+    var h = '';
+    h += '<div class="stats">' +
+      stat(s.barrels, 'barrels to pull' + (s.partials ? ' (' + s.partials + ' partial)' : '')) +
+      stat(f0(s.finalGal) + ' gal', 'at ' + req.targetProof + ' proof (target ' + f0(req.targetGal) + ')') +
+      stat(f0(s.roGal) + ' gal', 'RO water to add, about') +
+      stat(f1(s.totes), 'totes of ' + BS.TOTE_GAL + ' gal') +
+      stat(f1(s.avgProof), 'average barrel proof') +
+      '</div>';
+    if (s.range) {
+      h += '<div class="note"><b>Yield range from past blends:</b> ' + f0(s.range.low) + ' to ' + f0(s.range.high) + ' gallons, based on the loss in ' + s.range.n + ' logged ' + esc(p.name) + ' blend' + (s.range.n > 1 ? 's' : '') + '. The plan uses a ' + req.lossPct + '% rule of thumb. Loss is the biggest source of error, and there is not yet enough history to predict it.</div>';
+    }
+    h += '<div class="note ' + (under4 ? '' : 'ok') + '"><b>Youngest whiskey:</b> <span style="font-family:var(--mono)">' + esc(s.youngest.id) + '</span>, ' + BS.ageLabel(yAge) + '. ' +
+      (under4 ? 'Under four years, so the label age statement must reflect this barrel (27 CFR 5.74).' : 'Four years or older, so no age statement is required for age.') + '</div>';
+    if (s.staleUsed) h += '<div class="note bad"><b>' + s.staleUsed + ' barrel' + (s.staleUsed > 1 ? 's have' : ' has') + ' a proof value over 12 months old.</b> Re-proof before dumping, or the volume and proof here will be off.</div>';
+
+    h += '<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Pull sheet</h2><span class="muted">' + f1(s.pg) + ' proof gallons pulled for ' + f1(r.needPG) + ' needed &middot; planned in ' + r.ms + ' ms</span></div>' +
+      '<p class="muted" style="margin:6px 0 10px">Chosen to hit the proof gallons needed with the least excess, using as few barrels as possible and using up partial barrels first.</p>' +
+      '<div class="tablewrap"><table><thead><tr><th>Barrel</th><th>Location</th><th>Source</th><th class="n">Gallons</th><th class="n">Proof</th><th class="n">Proof gal</th><th class="n">Age</th><th>Notes</th></tr></thead><tbody>' +
+      r.chosen.slice().sort(function (a, b) { return a.position - b.position; }).map(function (b) {
+        return '<tr><td class="code">' + esc(b.id) + '</td><td>' + esc(b.row) + ', pos ' + b.position + '</td><td>' + esc(b.source) + '</td><td class="n">' + f1(b.gallons) + '</td><td class="n">' + f1(b.proof) + '</td><td class="n">' + f1(b.pg) + '</td><td class="n">' + BS.ageLabel(BS.ageOf(b)) + '</td><td>' + chips(b) + '</td></tr>';
+      }).join('') +
+      '</tbody><tfoot><tr><td>Total</td><td></td><td></td><td class="n">' + f1(s.barrelGal) + '</td><td class="n">' + f1(s.avgProof) + '</td><td class="n">' + f1(s.pg) + '</td><td></td><td></td></tr></tfoot></table></div>';
+
+    h += '<div class="reason" id="decide"><div class="row"><button class="btn okb" type="button" id="accBtn">Accept plan</button><button class="btn badb" type="button" id="rejBtn">Reject plan</button><span class="toast" id="toast" role="status"></span></div>' +
+      '<div id="rejBox" hidden><label>Reason for rejecting <select id="rejWhy"><option>Knows a barrel tastes off for this product</option><option>Wants a different source mix</option><option>Barrel hard to reach or already moved</option><option>Volume or proof looks wrong</option><option>Other</option></select></label>' +
+      '<label>Note <input type="text" id="rejNote" placeholder="Optional: which barrel and why"></label><div><button class="btn small" type="button" id="rejSave">Save rejection</button></div></div></div></div>';
+
+    if (r.baseline) {
+      var b = r.baseline;
+      h += '<div class="card"><h3>Compared with pulling in row order</h3><div class="cmp">' +
+        '<div><div class="eyebrow">Planner</div><div class="v">' + s.barrels + ' barrels, ' + (s.overshootGal >= 0 ? '+' : '') + f1(s.overshootGal) + ' gal</div><div class="muted">' + f1(Math.abs(s.overshootPct)) + '% from target volume</div></div>' +
+        '<div><div class="eyebrow">Row order</div><div class="v">' + b.barrels + ' barrels, +' + f1(b.overshootGal) + ' gal</div><div class="muted">' + f1(b.overshootPct) + '% over target volume</div></div>' +
+        '</div></div>';
+    }
+    h += excludedHtml(r);
+    el.innerHTML = h;
+    $('accBtn').onclick = function () { record('Accepted', '', ''); };
+    $('rejBtn').onclick = function () { $('rejBox').hidden = false; };
+    $('rejSave').onclick = function () { record('Rejected', $('rejWhy').value, $('rejNote').value); $('rejBox').hidden = true; };
+  }
+  function stat(v, k) { return '<div class="stat"><div class="v">' + v + '</div><div class="k">' + k + '</div></div>'; }
+  function excludedHtml(r) {
+    if (!r.excluded.length) return '';
+    return '<div class="card"><details><summary>' + r.excluded.length + ' ' + esc(P[r.req.product].name) + ' barrels left out, and why</summary><div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Barrel</th><th>Location</th><th>Reason</th></tr></thead><tbody>' +
+      r.excluded.map(function (x) { return '<tr><td class="code">' + esc(x.b.id) + '</td><td>' + esc(x.b.row) + ', pos ' + x.b.position + '</td><td>' + esc(x.why) + '</td></tr>'; }).join('') + '</tbody></table></div></details></div>';
+  }
+  function record(decision, why, note) {
+    var s = current.summary, req = current.req;
+    decisions.unshift({ time: new Date().toLocaleString(), product: P[req.product].name, target: req.targetGal, barrels: s.barrels, finalGal: Math.round(s.finalGal), decision: decision, why: why, note: note });
+    $('toast').textContent = decision === 'Accepted' ? 'Plan accepted and logged.' : 'Rejection logged with its reason.';
+  }
+
+  // Inventory
+  $('iProduct').addEventListener('change', renderInv); $('iFilter').addEventListener('change', renderInv);
+  function renderInv() {
+    var k = $('iProduct').value, f = $('iFilter').value;
+    var rows = inv.filter(function (b) { return b.product === k && (f === 'all' || (f === 'hold' && b.hold) || (f === 'part' && b.partial) || (f === 'stale' && BS.isStale(b))); });
+    var all = inv.filter(function (b) { return b.product === k; });
+    $('iCount').textContent = all.length + ' barrels, ' + all.filter(function (b) { return b.hold; }).length + ' on hold, ' + all.filter(function (b) { return b.partial; }).length + ' partial';
+    $('iTable').innerHTML = '<thead><tr><th>Barrel</th><th>Location</th><th>Source</th><th class="n">Gallons</th><th class="n">Proof</th><th>Proof measured</th><th>Status</th><th>Hold</th></tr></thead><tbody>' +
+      rows.map(function (b) {
+        return '<tr><td class="code">' + esc(b.id) + '</td><td>' + esc(b.row) + ', pos ' + b.position + '</td><td>' + esc(b.source) + '</td><td class="n">' + f1(b.gallons) + '</td><td class="n">' + f1(b.proof) + '</td><td>' + esc(b.measuredOn) + ' <span class="muted">(' + (b.proofSource === 'Measured in house' ? 'in house' : 'purchase') + ')</span></td><td>' + chips(b) + (b.hold ? '<div class="muted" style="font-size:12px">' + esc(b.hold) + '</div>' : '') + '</td><td>' +
+          (b.hold ? '<button class="btn ghost small" data-rel="' + esc(b.id) + '" type="button">Release</button>' : '<button class="btn ghost small" data-hold="' + esc(b.id) + '" type="button">Place hold</button>') + '</td></tr>';
+      }).join('') + '</tbody>';
+    $('iTable').querySelectorAll('[data-rel]').forEach(function (bt) { bt.onclick = function () { find(bt.dataset.rel).hold = null; renderInv(); }; });
+    $('iTable').querySelectorAll('[data-hold]').forEach(function (bt) { bt.onclick = function () { holdForm(bt); }; });
+  }
+  function find(id) { return inv.filter(function (b) { return b.id === id; })[0]; }
+  function holdForm(bt) {
+    var td = bt.parentNode, id = bt.dataset.hold;
+    td.innerHTML = '<div class="row" style="flex-wrap:nowrap"><input type="text" id="hn-' + esc(id) + '" placeholder="Who or what it is for" style="width:180px"><button class="btn small" type="button">Save</button></div>';
+    var inp = td.querySelector('input'); inp.focus();
+    td.querySelector('button').onclick = function () { find(id).hold = inp.value.trim() || 'Held'; renderInv(); };
+  }
+
+  // Log
+  function renderLog() {
+    $('dEmpty').hidden = decisions.length > 0;
+    $('dTable').innerHTML = decisions.length ? '<thead><tr><th>When</th><th>Product</th><th class="n">Target gal</th><th class="n">Barrels</th><th class="n">Planned gal</th><th>Decision</th><th>Reason</th><th>Note</th></tr></thead><tbody>' +
+      decisions.map(function (d) { return '<tr><td>' + esc(d.time) + '</td><td>' + esc(d.product) + '</td><td class="n">' + f0(d.target) + '</td><td class="n">' + d.barrels + '</td><td class="n">' + f0(d.finalGal) + '</td><td>' + (d.decision === 'Accepted' ? '<span class="chip meas">Accepted</span>' : '<span class="chip hold">Rejected</span>') + '</td><td>' + esc(d.why) + '</td><td>' + esc(d.note) + '</td></tr>'; }).join('') + '</tbody>' : '';
+    $('lossCards').innerHTML = Object.keys(P).map(function (k) {
+      var hst = BS.lossHistory(k);
+      return '<div class="card" style="padding:12px"><div class="eyebrow">' + esc(P[k].name) + '</div>' + (hst.n ? '<div style="font-family:var(--mono);font-size:1.1rem">' + hst.mean.toFixed(1) + '% avg loss</div><div class="muted">' + (hst.n > 1 ? hst.n + ' blends, range ' + hst.min.toFixed(1) + '% to ' + hst.max.toFixed(1) + '%' : 'Only 1 blend, no range yet') + '</div>' : '<div class="muted">No logged blends yet</div>') + '</div>';
+    }).join('');
+    $('bTable').innerHTML = '<thead><tr><th>Date</th><th>Product</th><th class="n">Barrels</th><th class="n">Planned gal</th><th class="n">Actual gal</th><th class="n">Loss %</th><th class="n">Barrels added after tasting</th></tr></thead><tbody>' +
+      BS.BLEND_LOG.map(function (x) { return '<tr><td>' + x.date + '</td><td>' + esc(P[x.product].name) + '</td><td class="n">' + x.barrels + '</td><td class="n">' + f0(x.plannedGal) + '</td><td class="n">' + f0(x.actualGal) + '</td><td class="n">' + x.lossPct.toFixed(1) + '</td><td class="n">' + x.addedAfterTasting + '</td></tr>'; }).join('') + '</tbody>';
+  }
+  $('copyLog').addEventListener('click', function () {
+    var csv = ['time,product,target_gal,barrels,planned_gal,decision,reason,note'].concat(decisions.map(function (d) { return [d.time, d.product, d.target, d.barrels, d.finalGal, d.decision, d.why, d.note].map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(','); })).join('\n');
+    var b = this;
+    try { navigator.clipboard.writeText(csv).then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Copy blocked'; }); } catch (e) { b.textContent = 'Copy blocked'; }
+  });
+
+  // Evaluation
+  var evalDone = false;
+  function renderEval() {
+    if (evalDone) return; evalDone = true;
+    var noHolds = inv.map(function (b) { var c = {}; for (var k in b) c[k] = b[k]; c.hold = null; return c; });
+    var rows = BS.SCENARIOS.map(function (req, i) {
+      var p = BS.plan(inv, req);
+      var sc = BS.screen(noHolds, req), naive = BS.rowOrder(sc.eligible, p.needPG);
+      var held = naive ? naive.filter(function (b) { return find(b.id).hold; }).length : 0;
+      return { i: i + 1, req: req, p: p, held: held };
+    });
+    var ok = rows.filter(function (r) { return r.p.summary && r.p.baseline; });
+    function mean(a) { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; }
+    var oP = mean(ok.map(function (r) { return Math.abs(r.p.summary.overshootPct); })), bP = mean(ok.map(function (r) { return r.p.baseline.overshootPct; }));
+    var bMax = Math.max.apply(null, ok.map(function (r) { return r.p.baseline.overshootPct; }));
+    var oB = mean(ok.map(function (r) { return r.p.summary.barrels; })), bB = mean(ok.map(function (r) { return r.p.baseline.barrels; }));
+    var heldTot = rows.reduce(function (a, r) { return a + r.held; }, 0), heldPlans = rows.filter(function (r) { return r.held > 0; }).length;
+    $('eStats').innerHTML = stat(oP.toFixed(2) + '%', 'planner, avg distance from target volume') + stat(bP.toFixed(2) + '%', 'row order, avg over target (max ' + bMax.toFixed(1) + '%)') +
+      stat(oB.toFixed(1) + ' vs ' + bB.toFixed(1), 'avg barrels per blend, planner vs row order') + stat('0', 'held barrels recommended by the planner') + stat(heldPlans + ' of ' + rows.length, 'row-order plans that pull a held barrel if holds are not recorded (' + heldTot + ' barrels)');
+    $('eTable').innerHTML = '<thead><tr><th class="n">#</th><th>Product</th><th class="n">Target gal</th><th class="n">Eligible</th><th class="n">Planner barrels</th><th class="n">Planner off by</th><th class="n">Row order barrels</th><th class="n">Row order over by</th><th class="n">Held pulled if not recorded</th></tr></thead><tbody>' +
+      rows.map(function (r) { var s = r.p.summary, b = r.p.baseline;
+        return '<tr><td class="n">' + r.i + '</td><td>' + esc(P[r.req.product].name) + '</td><td class="n">' + f0(r.req.targetGal) + '</td><td class="n">' + r.p.eligible.length + '</td><td class="n">' + s.barrels + '</td><td class="n">' + f1(s.overshootGal) + ' gal</td><td class="n">' + b.barrels + '</td><td class="n">' + f1(b.overshootGal) + ' gal</td><td class="n">' + r.held + '</td></tr>'; }).join('') + '</tbody>';
+  }
+
+  planNow();
+})();
+</script>
