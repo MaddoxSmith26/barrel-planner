@@ -1,4 +1,10 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Barrel Pull Planner</title>
+<meta name="claude:search" content="A warehouse planning tool that recommends which bourbon barrels to pull for a blend so the tank lands on a target volume and proof. Enter a product, gallons and proof to get a pull sheet, record barrel holds, accept or reject plans, and see an evaluation against pulling in row order. Runs on sample inventory data.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -85,11 +91,13 @@ details summary { cursor: pointer; font-weight: 600; }
 .bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
 .flex2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
 .reason { display: grid; gap: 8px; margin-top: 10px; }
-.toast { font-size: 13px; color: var(--ok); }
+.toast { font-size: 13px; color: var(--ok); display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+button:disabled { cursor: not-allowed; }
 footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 80ch; }
 @media (prefers-reduced-motion: no-preference) { .bar i { transition: width .3s ease; } }
 </style>
-
+</head>
+<body>
 <div class="wrap">
   <header class="top">
     <div>
@@ -112,18 +120,18 @@ footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 80
     <div class="grid">
       <div class="card">
         <h2>Blend request</h2>
-        <form class="req" id="reqForm">
+        <form class="req" id="reqForm" novalidate>
           <label>Core product
             <select id="fProduct"></select>
           </label>
           <label>Target volume at bottling proof <small>gallons</small>
-            <input type="number" id="fGal" min="100" max="4000" step="25" value="1650">
+            <input type="number" id="fGal" min="50" max="20000" step="25" value="1650">
           </label>
           <label>Target proof
-            <input type="number" id="fProof" min="80" max="125" step="0.5" value="100">
+            <input type="number" id="fProof" min="80" max="140" step="0.5" value="100">
           </label>
           <label>Dump and soakage loss <small>rule of thumb, % of proof gallons</small>
-            <input type="number" id="fLoss" min="0" max="10" step="0.1" value="2">
+            <input type="number" id="fLoss" min="0" max="15" step="0.1" value="2">
           </label>
           <label>Mash bill source
             <select id="fSource"></select>
@@ -294,6 +302,7 @@ var BS = (function () {
       if (b.product !== req.product) return;
       if (b.hold) { excluded.push({ b: b, why: 'On hold: ' + b.hold }); return; }
       if (req.source && req.source !== 'any' && b.source !== req.source) { excluded.push({ b: b, why: 'Different mash bill source (' + b.source + ')' }); return; }
+      if (req.targetProof && b.proof < req.targetProof) { excluded.push({ b: b, why: 'Proof ' + b.proof + ' is below the ' + req.targetProof + ' proof target; water cannot raise proof' }); return; }
       if (isStale(b) && !req.includeStale) { excluded.push({ b: b, why: 'Proof value is ' + Math.round(monthsBetween(new Date(b.measuredOn + 'T00:00:00'), AS_OF)) + ' months old; re-proof before use' }); return; }
       eligible.push(b);
     });
@@ -442,6 +451,11 @@ var BS = (function () {
 
   function planNow() {
     var req = { product: $('fProduct').value, targetGal: +$('fGal').value, targetProof: +$('fProof').value, lossPct: +$('fLoss').value, source: $('fSource').value, includeStale: $('fStale').checked };
+    var bad = [];
+    if (!(req.targetGal >= 50 && req.targetGal <= 20000)) bad.push('Target volume must be between 50 and 20,000 gallons.');
+    if (!(req.targetProof >= 80 && req.targetProof <= 140)) bad.push('Target proof must be between 80 and 140. Bourbon must be bottled at 80 proof or higher.');
+    if (!(req.lossPct >= 0 && req.lossPct <= 15)) bad.push('Loss must be between 0% and 15%.');
+    if (bad.length) { current = null; $('result').innerHTML = '<div class="note bad"><b>Check the request.</b> ' + bad.join(' ') + '</div>'; return; }
     current = BS.plan(inv, req);
     renderPlan();
   }
@@ -450,8 +464,7 @@ var BS = (function () {
   function renderPlan() {
     var r = current, el = $('result'), s = r.summary, req = r.req, p = P[req.product];
     if (!r.chosen) {
-      var have = r.eligible.reduce(function (a, b) { return a + b.pg; }, 0);
-      el.innerHTML = '<div class="note bad"><b>Not enough eligible barrels.</b> This request needs ' + f1(r.needPG) + ' proof gallons, but eligible ' + esc(p.name) + ' barrels hold ' + f1(have) + '. Lower the target volume, allow older proof values, or release a hold if it is no longer needed.</div>' + excludedHtml(r);
+      el.innerHTML = shortfallHtml(r) + excludedHtml(r);
       return;
     }
     var yAge = s.youngestAge, under4 = yAge < 4;
@@ -459,10 +472,13 @@ var BS = (function () {
     h += '<div class="stats">' +
       stat(s.barrels, 'barrels to pull' + (s.partials ? ' (' + s.partials + ' partial)' : '')) +
       stat(f0(s.finalGal) + ' gal', 'at ' + req.targetProof + ' proof (target ' + f0(req.targetGal) + ')') +
-      stat(f0(s.roGal) + ' gal', 'RO water to add, about') +
+      stat(s.roGal >= 0 ? f0(s.roGal) + ' gal' : 'None', s.roGal >= 0 ? 'RO water to add, about' : 'proof is below target') +
       stat(f1(s.totes), 'totes of ' + BS.TOTE_GAL + ' gal') +
       stat(f1(s.avgProof), 'average barrel proof') +
       '</div>';
+    if (s.roGal < 0) {
+      h += '<div class="note bad"><b>These barrels cannot reach ' + req.targetProof + ' proof.</b> Their average proof is ' + f1(s.avgProof) + ', and RO water can only bring proof down. Lower the target proof, or choose a product whose barrels are stronger.</div>';
+    }
     if (s.range) {
       h += '<div class="note"><b>Yield range from past blends:</b> ' + f0(s.range.low) + ' to ' + f0(s.range.high) + ' gallons, based on the loss in ' + s.range.n + ' logged ' + esc(p.name) + ' blend' + (s.range.n > 1 ? 's' : '') + '. The plan uses a ' + req.lossPct + '% rule of thumb. Loss is the biggest source of error, and there is not yet enough history to predict it.</div>';
     }
@@ -491,9 +507,44 @@ var BS = (function () {
     }
     h += excludedHtml(r);
     el.innerHTML = h;
-    $('accBtn').onclick = function () { record('Accepted', '', ''); };
-    $('rejBtn').onclick = function () { $('rejBox').hidden = false; };
-    $('rejSave').onclick = function () { record('Rejected', $('rejWhy').value, $('rejNote').value); $('rejBox').hidden = true; };
+    $('accBtn').onclick = function () { $('rejBox').hidden = true; record('Accepted', '', ''); };
+    $('rejBtn').onclick = function () { $('rejBox').hidden = !$('rejBox').hidden; };
+    $('rejSave').onclick = function () { $('rejBox').hidden = true; record('Rejected', $('rejWhy').value, $('rejNote').value); };
+    showDecision();
+  }
+  // One decision per plan. A decision can be undone, which removes it from the log.
+  function showDecision() {
+    var d = current && current.decision, done = !!d;
+    $('accBtn').disabled = done; $('rejBtn').disabled = done;
+    $('accBtn').style.opacity = $('rejBtn').style.opacity = done ? '0.45' : '';
+    var t = $('toast');
+    if (!done) { t.innerHTML = ''; return; }
+    t.innerHTML = (d.decision === 'Accepted' ? 'Plan accepted and logged.' : 'Rejection logged: ' + esc(d.why) + '.') + ' <button class="btn ghost small" type="button" id="undoBtn">Undo</button>';
+    $('undoBtn').onclick = function () {
+      decisions = decisions.filter(function (x) { return x !== d; });
+      current.decision = null; showDecision();
+    };
+  }
+  function shortfallHtml(r) {
+    var req = r.req, p = P[req.product], loss = req.lossPct / 100;
+    function pgOf(list) { return list.reduce(function (a, b) { return a + b.pg; }, 0); }
+    function galAt(pg) { return pg * (1 - loss) * 100 / req.targetProof; }
+    var have = pgOf(r.eligible), opts = [];
+    var weak = r.excluded.filter(function (x) { return x.b.proof < req.targetProof && !x.b.hold; }).length;
+    if (weak) opts.push(weak + ' ' + esc(p.name) + ' barrels are below ' + req.targetProof + ' proof, so they cannot be used at this target. Lowering the target proof makes more barrels eligible.');
+    if (have > 0) opts.push('Lower the target to about <b>' + f0(Math.floor(galAt(have) / 25) * 25) + ' gallons</b> or less.');
+    if (req.source !== 'any') {
+      var anyS = BS.screen(inv, { product: req.product, source: 'any', includeStale: req.includeStale, targetProof: req.targetProof });
+      opts.push('Switch mash bill source to <b>Any eligible source</b>: up to about ' + f0(galAt(pgOf(anyS.eligible))) + ' gallons. Only ' + r.eligible.length + ' usable barrels come from ' + esc(req.source) + '.');
+    }
+    if (!req.includeStale) {
+      var st = BS.screen(inv, { product: req.product, source: req.source, includeStale: true, targetProof: req.targetProof });
+      if (st.eligible.length > r.eligible.length) opts.push('Allow older proof values: up to about ' + f0(galAt(pgOf(st.eligible))) + ' gallons, but re-proof those barrels before dumping.');
+    }
+    var held = r.excluded.filter(function (x) { return x.b.hold; });
+    if (held.length) opts.push(held.length + ' barrel' + (held.length > 1 ? 's are' : ' is') + ' on hold. Release a hold only if it is no longer needed.');
+    var lead = r.eligible.length ? 'This request needs ' + f1(r.needPG) + ' proof gallons, but the ' + r.eligible.length + ' eligible ' + esc(p.name) + ' barrels hold ' + f1(have) + '.' : 'No ' + esc(p.name) + ' barrels meet this request.';
+    return '<div class="note bad"><b>Not enough eligible barrels.</b> ' + lead + '<ul style="margin:6px 0 0;padding-left:18px">' + opts.map(function (o) { return '<li>' + o + '</li>'; }).join('') + '</ul></div>';
   }
   function stat(v, k) { return '<div class="stat"><div class="v">' + v + '</div><div class="k">' + k + '</div></div>'; }
   function excludedHtml(r) {
@@ -503,8 +554,9 @@ var BS = (function () {
   }
   function record(decision, why, note) {
     var s = current.summary, req = current.req;
-    decisions.unshift({ time: new Date().toLocaleString(), product: P[req.product].name, target: req.targetGal, barrels: s.barrels, finalGal: Math.round(s.finalGal), decision: decision, why: why, note: note });
-    $('toast').textContent = decision === 'Accepted' ? 'Plan accepted and logged.' : 'Rejection logged with its reason.';
+    if (current.decision) return;
+    var d = { time: new Date().toLocaleString(), product: P[req.product].name, target: req.targetGal, barrels: s.barrels, finalGal: Math.round(s.finalGal), decision: decision, why: why, note: note };
+    decisions.unshift(d); current.decision = d; showDecision();
   }
 
   // Inventory
@@ -575,3 +627,5 @@ var BS = (function () {
   planNow();
 })();
 </script>
+</body>
+</html>

@@ -103,6 +103,7 @@ var BS = (function () {
       if (b.product !== req.product) return;
       if (b.hold) { excluded.push({ b: b, why: 'On hold: ' + b.hold }); return; }
       if (req.source && req.source !== 'any' && b.source !== req.source) { excluded.push({ b: b, why: 'Different mash bill source (' + b.source + ')' }); return; }
+      if (req.targetProof && b.proof < req.targetProof) { excluded.push({ b: b, why: 'Proof ' + b.proof + ' is below the ' + req.targetProof + ' proof target; water cannot raise proof' }); return; }
       if (isStale(b) && !req.includeStale) { excluded.push({ b: b, why: 'Proof value is ' + Math.round(monthsBetween(new Date(b.measuredOn + 'T00:00:00'), AS_OF)) + ' months old; re-proof before use' }); return; }
       eligible.push(b);
     });
